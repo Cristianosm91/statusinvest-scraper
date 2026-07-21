@@ -25,12 +25,14 @@ HEADERS = {
     ),
 }
 
-# CategoryType confirmados: 1 = ações BR, 2 = FIIs, 12 = stocks EUA.
-# Os demais (BDRs, REITs, ETFs...) ainda não foram descobertos.
+# CategoryType confirmados: 1 = ações BR, 2 = FIIs, 4 = BDRs, 12 = stocks EUA, 13 = REITs.
+# Os demais (ETFs...) ainda não foram descobertos.
 CATEGORY_TYPES = {
     "acoes": 1,
     "fiis": 2,
+    "bdrs": 4,
     "stocks": 12,
+    "reits": 13,
 }
 
 TIMEOUT = 15
@@ -104,11 +106,61 @@ def montar_filtro_fiis() -> dict:
     }
 
 
+def montar_filtro_sem_setor() -> dict:
+    """
+    Filtro de busca para categorias sem Sector/SubSector, só Segment --
+    usado por REITs (CategoryType 13) e BDRs (CategoryType 4). O restante
+    dos campos é igual ao de ações/stocks.
+    """
+    intervalo_livre = {"Item1": None, "Item2": None}
+    return {
+        "Segment": "",
+        "my_range": "-20;100",
+        "forecast": {
+            "upsidedownside": intervalo_livre,
+            "estimatesnumber": intervalo_livre,
+            "revisedup": True,
+            "reviseddown": True,
+            "consensus": [],
+        },
+        "dy": intervalo_livre,
+        "p_l": intervalo_livre,
+        "peg_ratio": intervalo_livre,
+        "p_vp": intervalo_livre,
+        "p_ativo": intervalo_livre,
+        "margembruta": intervalo_livre,
+        "margemebit": intervalo_livre,
+        "margemliquida": intervalo_livre,
+        "p_ebit": intervalo_livre,
+        "ev_ebit": intervalo_livre,
+        "dividaliquidaebit": intervalo_livre,
+        "dividaliquidapatrimonioliquido": intervalo_livre,
+        "p_sr": intervalo_livre,
+        "p_capitalgiro": intervalo_livre,
+        "p_ativocirculante": intervalo_livre,
+        "roe": intervalo_livre,
+        "roic": intervalo_livre,
+        "roa": intervalo_livre,
+        "liquidezcorrente": intervalo_livre,
+        "pl_ativo": intervalo_livre,
+        "passivo_ativo": intervalo_livre,
+        "giroativos": intervalo_livre,
+        "receitas_cagr5": intervalo_livre,
+        "lucros_cagr5": intervalo_livre,
+        "liquidezmediadiaria": intervalo_livre,
+        "vpa": intervalo_livre,
+        "lpa": intervalo_livre,
+        "valormercado": intervalo_livre,
+    }
+
+
 # mapeia cada CategoryType para o builder de filtro correto
 FILTRO_POR_CATEGORY_TYPE = {
     1: montar_filtro_acoes,
     2: montar_filtro_fiis,
+    4: montar_filtro_sem_setor,  # BDRs usa o mesmo esquema que REITs
     12: montar_filtro_acoes,
+    13: montar_filtro_sem_setor,
 }
 
 
