@@ -34,4 +34,8 @@ Thumbs.db
 !README.md
 
 # Scripts de teste / exploratórios não essenciais
-gerar_dashboard_statusinvest.py
+!src/gerar_dashboard_statusinvest.py
+
+# Mantém o template do dashboard no versionamento
+!templates/
+!templates/dashboard.html
