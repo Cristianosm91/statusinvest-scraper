@@ -38,6 +38,15 @@ CATEGORY_TYPES = {
 TIMEOUT = 15
 DELAY_ENTRE_REQUESTS = 2  # segundos, por educação com o servidor
 
+# Política de retry com backoff exponencial para falhas transitórias.
+MAX_TENTATIVAS = 3
+BACKOFF_BASE = 2  # segundos: espera = BACKOFF_BASE * 2**(tentativa-1)
+STATUS_RETENTAVEIS = {429, 500, 502, 503, 504}
+
+# Limite de páginas por categoria -- salvaguarda contra loop infinito caso
+# 'totalResults' venha inconsistente e a condição de parada nunca seja atingida.
+MAX_PAGINAS = 1000
+
 
 def montar_filtro_acoes() -> dict:
     """Filtro de busca para ações/stocks (CategoryType 1 e 12)."""
@@ -172,9 +181,13 @@ def montar_filtro_busca(category_type: int = 1) -> dict:
 
 def buscar_pagina(category_type: int, page: int = 0, take: int = 50) -> dict:
     """
-    Busca uma página de resultados. Retorna o JSON bruto -- confirmado como
-    {"list": [...], "totalResults": N, "hasForecast": bool} para ações;
-    assume-se o mesmo formato para as demais categorias.
+    Busca uma página de resultados, com retry e backoff exponencial. Retorna o
+    JSON bruto -- confirmado como {"list": [...], "totalResults": N,
+    "hasForecast": bool} para ações; assume-se o mesmo formato para as demais.
+
+    Retenta em falhas de conexão/timeout e em respostas com status transitório
+    (429, 500, 502, 503, 504), respeitando o header ``Retry-After`` quando
+    presente. Erros HTTP não-retentáveis (ex: 404) são levantados na hora.
     """
     params = {
         "search": json.dumps(montar_filtro_busca(category_type), separators=(",", ":")),
@@ -184,9 +197,36 @@ def buscar_pagina(category_type: int, page: int = 0, take: int = 50) -> dict:
         "take": take,
         "CategoryType": category_type,
     }
-    resp = requests.get(BASE_URL, headers=HEADERS, params=params, timeout=TIMEOUT)
-    resp.raise_for_status()
-    return resp.json()
+    ultimo_erro: Exception | None = None
+
+    for tentativa in range(1, MAX_TENTATIVAS + 1):
+        espera = BACKOFF_BASE * (2 ** (tentativa - 1))
+        try:
+            resp = requests.get(BASE_URL, headers=HEADERS, params=params, timeout=TIMEOUT)
+        except requests.RequestException as e:
+            ultimo_erro = e
+        else:
+            if resp.status_code in STATUS_RETENTAVEIS:
+                ultimo_erro = requests.HTTPError(
+                    f"HTTP {resp.status_code} para {resp.url}", response=resp
+                )
+                retry_after = resp.headers.get("Retry-After")
+                if retry_after and retry_after.isdigit():
+                    espera = max(espera, int(retry_after))
+            else:
+                resp.raise_for_status()  # 4xx não-retentável levanta agora
+                return resp.json()
+
+        if tentativa == MAX_TENTATIVAS:
+            break
+
+        print(
+            f"    [retry] tentativa {tentativa}/{MAX_TENTATIVAS} falhou "
+            f"({ultimo_erro}); aguardando {espera}s..."
+        )
+        time.sleep(espera)
+
+    raise ultimo_erro
 
 
 def extrair_lista_de_ativos(resposta_json):
@@ -217,7 +257,7 @@ def coletar_categoria_completa(category_type: int, take: int = 100) -> list:
     page = 0
     total_esperado = None
 
-    while True:
+    while page < MAX_PAGINAS:
         resposta = buscar_pagina(category_type=category_type, page=page, take=take)
         total_esperado = resposta.get("totalResults", total_esperado)
         itens = extrair_lista_de_ativos(resposta)
