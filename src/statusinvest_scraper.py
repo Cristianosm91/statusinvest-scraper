@@ -3,15 +3,18 @@ Módulo compartilhado: busca de dados via o endpoint interno de busca avançada
 do Status Invest (/category/advancedsearchresultpaginated).
 
 ATENÇÃO: este é um endpoint NÃO OFICIAL (engenharia reversa da Busca Avançada
-do site). Pode mudar de formato ou comportamento sem aviso. Diferente do
-scraper do Investidor10, este ainda não foi validado contra uma resposta real
--- rode diagnostico_statusinvest.py primeiro antes de confiar no coletor.
+do site). Pode mudar de formato ou comportamento sem aviso. O formato de
+resposta ({"list": [...], "totalResults": N, "hasForecast": bool}) já foi
+confirmado via diagnostico_statusinvest.py -- rode-o novamente se o site mudar.
 """
 
 import json
+import logging
 import time
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://statusinvest.com.br/category/advancedsearchresultpaginated"
 
@@ -24,6 +27,10 @@ HEADERS = {
         "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     ),
 }
+
+# Sessão reutilizada entre requisições (keep-alive + headers centralizados).
+SESSION = requests.Session()
+SESSION.headers.update(HEADERS)
 
 # CategoryType confirmados: 1 = ações BR, 2 = FIIs, 4 = BDRs, 12 = stocks EUA, 13 = REITs.
 # Os demais (ETFs...) ainda não foram descobertos.
@@ -48,50 +55,42 @@ STATUS_RETENTAVEIS = {429, 500, 502, 503, 504}
 MAX_PAGINAS = 1000
 
 
+def _montar_filtro_com_forecast(incluir_setor: bool) -> dict:
+    """
+    Base compartilhada por ações/stocks e REITs/BDRs. A única diferença entre
+    os dois esquemas é a presença dos campos Sector/SubSector (só ações/stocks).
+    """
+    intervalo_livre = {"Item1": None, "Item2": None}
+    filtro: dict = {}
+    if incluir_setor:
+        filtro["Sector"] = ""
+        filtro["SubSector"] = ""
+    filtro["Segment"] = ""
+    # my_range: faixa de upside/downside (%) do consenso de preço-alvo aceita na
+    # busca; "-20;100" replica o padrão da Busca Avançada do site para ações.
+    filtro["my_range"] = "-20;100"
+    filtro["forecast"] = {
+        "upsidedownside": intervalo_livre,
+        "estimatesnumber": intervalo_livre,
+        "revisedup": True,
+        "reviseddown": True,
+        "consensus": [],
+    }
+    for campo in (
+        "dy", "p_l", "peg_ratio", "p_vp", "p_ativo", "margembruta", "margemebit",
+        "margemliquida", "p_ebit", "ev_ebit", "dividaliquidaebit",
+        "dividaliquidapatrimonioliquido", "p_sr", "p_capitalgiro",
+        "p_ativocirculante", "roe", "roic", "roa", "liquidezcorrente", "pl_ativo",
+        "passivo_ativo", "giroativos", "receitas_cagr5", "lucros_cagr5",
+        "liquidezmediadiaria", "vpa", "lpa", "valormercado",
+    ):
+        filtro[campo] = intervalo_livre
+    return filtro
+
+
 def montar_filtro_acoes() -> dict:
     """Filtro de busca para ações/stocks (CategoryType 1 e 12)."""
-    intervalo_livre = {"Item1": None, "Item2": None}
-    return {
-        "Sector": "",
-        "SubSector": "",
-        "Segment": "",
-        "my_range": "-20;100",
-        "forecast": {
-            "upsidedownside": intervalo_livre,
-            "estimatesnumber": intervalo_livre,
-            "revisedup": True,
-            "reviseddown": True,
-            "consensus": [],
-        },
-        "dy": intervalo_livre,
-        "p_l": intervalo_livre,
-        "peg_ratio": intervalo_livre,
-        "p_vp": intervalo_livre,
-        "p_ativo": intervalo_livre,
-        "margembruta": intervalo_livre,
-        "margemebit": intervalo_livre,
-        "margemliquida": intervalo_livre,
-        "p_ebit": intervalo_livre,
-        "ev_ebit": intervalo_livre,
-        "dividaliquidaebit": intervalo_livre,
-        "dividaliquidapatrimonioliquido": intervalo_livre,
-        "p_sr": intervalo_livre,
-        "p_capitalgiro": intervalo_livre,
-        "p_ativocirculante": intervalo_livre,
-        "roe": intervalo_livre,
-        "roic": intervalo_livre,
-        "roa": intervalo_livre,
-        "liquidezcorrente": intervalo_livre,
-        "pl_ativo": intervalo_livre,
-        "passivo_ativo": intervalo_livre,
-        "giroativos": intervalo_livre,
-        "receitas_cagr5": intervalo_livre,
-        "lucros_cagr5": intervalo_livre,
-        "liquidezmediadiaria": intervalo_livre,
-        "vpa": intervalo_livre,
-        "lpa": intervalo_livre,
-        "valormercado": intervalo_livre,
-    }
+    return _montar_filtro_com_forecast(incluir_setor=True)
 
 
 def montar_filtro_fiis() -> dict:
@@ -100,6 +99,7 @@ def montar_filtro_fiis() -> dict:
     return {
         "Segment": "",
         "Gestao": "",
+        # my_range para FIIs: faixa de dividend yield (%) aceita na busca.
         "my_range": "0;20",
         "dy": intervalo_livre,
         "p_vp": intervalo_livre,
@@ -121,46 +121,7 @@ def montar_filtro_sem_setor() -> dict:
     usado por REITs (CategoryType 13) e BDRs (CategoryType 4). O restante
     dos campos é igual ao de ações/stocks.
     """
-    intervalo_livre = {"Item1": None, "Item2": None}
-    return {
-        "Segment": "",
-        "my_range": "-20;100",
-        "forecast": {
-            "upsidedownside": intervalo_livre,
-            "estimatesnumber": intervalo_livre,
-            "revisedup": True,
-            "reviseddown": True,
-            "consensus": [],
-        },
-        "dy": intervalo_livre,
-        "p_l": intervalo_livre,
-        "peg_ratio": intervalo_livre,
-        "p_vp": intervalo_livre,
-        "p_ativo": intervalo_livre,
-        "margembruta": intervalo_livre,
-        "margemebit": intervalo_livre,
-        "margemliquida": intervalo_livre,
-        "p_ebit": intervalo_livre,
-        "ev_ebit": intervalo_livre,
-        "dividaliquidaebit": intervalo_livre,
-        "dividaliquidapatrimonioliquido": intervalo_livre,
-        "p_sr": intervalo_livre,
-        "p_capitalgiro": intervalo_livre,
-        "p_ativocirculante": intervalo_livre,
-        "roe": intervalo_livre,
-        "roic": intervalo_livre,
-        "roa": intervalo_livre,
-        "liquidezcorrente": intervalo_livre,
-        "pl_ativo": intervalo_livre,
-        "passivo_ativo": intervalo_livre,
-        "giroativos": intervalo_livre,
-        "receitas_cagr5": intervalo_livre,
-        "lucros_cagr5": intervalo_livre,
-        "liquidezmediadiaria": intervalo_livre,
-        "vpa": intervalo_livre,
-        "lpa": intervalo_livre,
-        "valormercado": intervalo_livre,
-    }
+    return _montar_filtro_com_forecast(incluir_setor=False)
 
 
 # mapeia cada CategoryType para o builder de filtro correto
@@ -202,7 +163,7 @@ def buscar_pagina(category_type: int, page: int = 0, take: int = 50) -> dict:
     for tentativa in range(1, MAX_TENTATIVAS + 1):
         espera = BACKOFF_BASE * (2 ** (tentativa - 1))
         try:
-            resp = requests.get(BASE_URL, headers=HEADERS, params=params, timeout=TIMEOUT)
+            resp = SESSION.get(BASE_URL, params=params, timeout=TIMEOUT)
         except requests.RequestException as e:
             ultimo_erro = e
         else:
@@ -220,13 +181,13 @@ def buscar_pagina(category_type: int, page: int = 0, take: int = 50) -> dict:
         if tentativa == MAX_TENTATIVAS:
             break
 
-        print(
-            f"    [retry] tentativa {tentativa}/{MAX_TENTATIVAS} falhou "
-            f"({ultimo_erro}); aguardando {espera}s..."
+        logger.warning(
+            "[retry] tentativa %d/%d falhou (%s); aguardando %ds...",
+            tentativa, MAX_TENTATIVAS, ultimo_erro, espera,
         )
         time.sleep(espera)
 
-    raise ultimo_erro
+    raise ultimo_erro or RuntimeError("buscar_pagina falhou sem exceção registrada")
 
 
 def extrair_lista_de_ativos(resposta_json):

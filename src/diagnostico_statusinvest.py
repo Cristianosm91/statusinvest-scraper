@@ -13,19 +13,26 @@ Uso:
 """
 
 import json
+import sys
+from pathlib import Path
+
+# garante que o módulo irmão seja importado independentemente do diretório atual
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from statusinvest_scraper import buscar_pagina, extrair_lista_de_ativos
 
 CATEGORY_TYPE_ACOES = 1
+ROOT = Path(__file__).resolve().parent.parent
+ARQUIVO_SAIDA = ROOT / "diagnostico_statusinvest_raw.json"
 
 
 def main():
     print("Buscando page=0, take=5, CategoryType=1 (ações)...")
     resposta = buscar_pagina(category_type=CATEGORY_TYPE_ACOES, page=0, take=5)
 
-    with open("diagnostico_statusinvest_raw.json", "w", encoding="utf-8") as f:
+    with open(ARQUIVO_SAIDA, "w", encoding="utf-8") as f:
         json.dump(resposta, f, ensure_ascii=False, indent=2)
-    print("Resposta bruta salva em: diagnostico_statusinvest_raw.json")
+    print(f"Resposta bruta salva em: {ARQUIVO_SAIDA}")
 
     print(f"\nTipo da resposta: {type(resposta).__name__}")
     if isinstance(resposta, dict):
